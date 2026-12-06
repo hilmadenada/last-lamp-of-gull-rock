@@ -2,7 +2,7 @@
 // the timer. The renderer only paints this state; input only calls
 // interact() (after walking Wren there) and select().
 
-import { FIELD, TIMER_SECONDS, WALK_SPEED } from './config.js';
+import { FIELD, TIMER_SECONDS, RUSH_TIMER_SECONDS, WALK_SPEED } from './config.js';
 
 export const SCENE_CLIFF = 'cliff';
 export const SCENE_WORKSHOP = 'workshop';
@@ -71,6 +71,19 @@ const JOURNAL_LINES = [
   'the crank before the lens — the lamp will only smoke.”',
 ];
 
+/** What Captain Beak says in Storm Rush, when the handle is all that is missing. */
+const RUSH_GULL_LINES = [
+  [
+    'Caw! The storm blew the crank handle clean off the wheel — and a',
+    'gull never wastes a shiny thing. Take it, quick: ninety seconds',
+    'till the Merryweather meets the rocks.',
+  ],
+  [
+    'What are you waiting for? The lamp is oiled, the lens is clear —',
+    'fit the handle and turn the crank!',
+  ],
+];
+
 /** What stage of the gull's advice Wren is at, 0..7. */
 function gullStage(s) {
   if (s.lensCleaned) return 7;
@@ -85,7 +98,17 @@ function gullStage(s) {
 
 /** The goal line: always one sentence saying what to do next. */
 export function goalLine(s) {
-  if (s.won) return 'The lamp is lit — the Merryweather turns away!';
+  if (s.won) {
+    return s.rush
+      ? 'The lamp is lit with seconds to spare — the Merryweather turns away!'
+      : 'The lamp is lit — the Merryweather turns away!';
+  }
+  if (s.rush) {
+    if (!s.hasHandle) return 'Captain Beak has the crank handle — talk to him.';
+    if (s.scene !== SCENE_LAMP) return 'Climb to the lamp room.';
+    if (!s.handleFitted) return 'Fit the crank handle.';
+    return 'Turn the crank to light the lamp!';
+  }
   if (!s.talkedGull) return 'Talk to Captain Beak, the gull.';
   if (!s.hasCan) return 'Take the oil can by the door.';
   if (!s.hasKey) return 'Look under the doormat.';
@@ -107,6 +130,9 @@ function freshState() {
     scene: SCENE_CLIFF,
     time: 0,
     timeLeft: TIMER_SECONDS,
+    timerTotal: TIMER_SECONDS,
+    mode: 'story',
+    rush: false,
     playing: false,
     player: { x: 220, y: FIELD.groundY, targetX: 220, walking: false, facing: 1 },
     inventory: [],
@@ -161,6 +187,18 @@ function buildHotspots(world) {
   const cliff = [
     spot('gull', 300, 470, 120, 130, 'Captain Beak, the gull', 'Talk', () => true, () => {
       s.talkedGull = true;
+      if (s.rush) {
+        // Storm Rush: the gull is sitting on the missing crank handle.
+        if (!s.hasHandle) {
+          s.hasHandle = true;
+          take(world, ITEM_HANDLE);
+          say(world, RUSH_GULL_LINES[0]);
+        } else {
+          say(world, RUSH_GULL_LINES[1]);
+        }
+        sound(world, 'gull');
+        return true;
+      }
       say(world, GULL_LINES[gullStage(s)]);
       sound(world, 'gull');
       return true;
@@ -354,7 +392,7 @@ function buildHotspots(world) {
       }
       s.crankTurned = true;
       s.won = true;
-      s.winSeconds = TIMER_SECONDS - s.timeLeft;
+      s.winSeconds = s.timerTotal - s.timeLeft;
       say(world, ['You turn the crank — and the lamp catches! Light sweeps the sea.']);
       sound(world, 'win');
       return true;
@@ -389,6 +427,31 @@ export function createWorld(rng) {
     start() {
       this.state.playing = true;
     },
+    /**
+     * Begin Storm Rush: the same lamp, a fiercer storm. Everything is
+     * already done except the crank handle, which Captain Beak is
+     * sitting on — ninety seconds on the clock, and the ship is already
+     * close. The story chain is untouched; only the start state differs.
+     */
+    startRush() {
+      const s = this.state;
+      s.mode = 'rush';
+      s.rush = true;
+      s.timerTotal = RUSH_TIMER_SECONDS;
+      s.timeLeft = RUSH_TIMER_SECONDS;
+      s.hasCan = true;
+      s.canFilled = true;
+      s.hasKey = true;
+      s.doorUnlocked = true;
+      s.journalRead = true;
+      s.hasCloth = true;
+      s.drawerOiled = true;
+      s.drawerOpen = true;
+      s.lampOiled = true;
+      s.lensCleaned = true;
+      s.inventory = [ITEM_CAN, ITEM_CLOTH];
+      s.playing = true;
+    },
     /** Dismiss the open dialogue box. */
     clearDialogue() {
       this.state.dialogue = [];
@@ -402,7 +465,7 @@ export function createWorld(rng) {
           if (h.id === 'ship') {
             // The ship steers for the rocks as the timer runs down; its
             // hotspot sails with it (same x as the renderer draws it).
-            const progress = 1 - s.timeLeft / TIMER_SECONDS;
+            const progress = 1 - s.timeLeft / s.timerTotal;
             return { ...h, x: Math.round(1250 - progress * 690) - 100 };
           }
           return h;
@@ -502,7 +565,7 @@ export function createWorld(rng) {
     },
     /** 0..1: how far the ship has come toward the rocks. */
     shipProgress() {
-      return 1 - this.state.timeLeft / TIMER_SECONDS;
+      return 1 - this.state.timeLeft / this.state.timerTotal;
     },
   };
   world.hotspots = buildHotspots(world);

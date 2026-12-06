@@ -10,6 +10,9 @@ export const STEP = 1 / 60;
 /** The ship strikes the rocks when this runs out. */
 export const TIMER_SECONDS = 480;
 
+/** Storm Rush: the same lamp, a fiercer storm, one missing handle. */
+export const RUSH_TIMER_SECONDS = 90;
+
 /** How fast Wren walks, in logical pixels per second. */
 export const WALK_SPEED = 260;
 
@@ -18,6 +21,9 @@ export const TYPE_SPEED = 45;
 
 /** Where the fastest win (in seconds) is kept between visits. */
 export const BEST_KEY = 'gull-rock.best-seconds';
+
+/** The fastest Storm Rush win has its own record. */
+export const RUSH_BEST_KEY = 'gull-rock.rush-best-seconds';
 
 export const PALETTE = {
   skyTop: '#1a2233',

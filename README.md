@@ -36,6 +36,10 @@ runs down, and the fastest lighting is kept as a record to beat.
   pauses, **M** mutes, **R** restarts after a win or a loss.
 - The storm, the gull, the crank and the lamp all have their own synthesized
   sounds (WebAudio — no audio files, no network, no libraries).
+- **Two ways to play:** the title screen offers THE LONG NIGHT (the full
+  8-minute chain) and STORM RUSH — ninety seconds, the lamp already oiled
+  and the lens already clean, but the crank handle is missing and Captain
+  Beak is sitting on it. Click a card, or press 1 / 2.
 
 ## Files
 

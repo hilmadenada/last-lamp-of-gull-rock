@@ -51,7 +51,8 @@ export function createInput(canvas, api) {
     const { x, y } = toLogical(event);
     const view = api.getView();
     if (view.screen === 'title') {
-      api.onStart();
+      // A card click picks the mode; anywhere else starts the Long Night.
+      api.onStart(api.titleCardAt(x, y) ?? 'story');
       return;
     }
     if (view.screen === 'win' || view.screen === 'lose') {
@@ -95,6 +96,10 @@ export function createInput(canvas, api) {
       if (view.screen === 'title') api.onStart();
       else if (view.screen === 'win' || view.screen === 'lose') api.onRestart();
       else if (view.screen === 'play') api.onConfirm();
+      return;
+    }
+    if (key === '1' || key === '2') {
+      if (view.screen === 'title') api.onStart(key === '2' ? 'rush' : 'story');
       return;
     }
     if (key === 'Tab') {

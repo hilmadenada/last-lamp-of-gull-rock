@@ -20,6 +20,10 @@ export const SCREEN_LOSE = 'lose';
 export const MUTE_BTN = { x: 1188, y: 10, w: 44, h: 30 };
 export const PAUSE_BTN = { x: 1136, y: 10, w: 44, h: 30 };
 
+/** Title-screen mode cards (logical coords); input.js hit-tests them. */
+export const STORY_CARD = { x: 200, y: 420, w: 400, h: 120 };
+export const RUSH_CARD = { x: 680, y: 420, w: 400, h: 120 };
+
 const W = FIELD.width;
 const H = FIELD.height;
 
@@ -311,6 +315,19 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /** One depth cue for the flat canvas: the scene edges fall off into
+   * darkness while the centre stays bright. Painted right after the
+   * scene, before Wren and the UI, so the player and the panels pop. */
+  function drawVignette() {
+    const grad = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.95);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
   function drawCliff(state) {
     const t = state.time;
     const sky = ctx.createLinearGradient(0, 0, 0, 420);
@@ -341,7 +358,7 @@ export function createRenderer(canvas) {
       }
       ctx.stroke();
     }
-    drawShip(1 - state.timeLeft / 480, t);
+    drawShip(1 - state.timeLeft / state.timerTotal, t);
     // Rock
     ctx.fillStyle = PALETTE.rock;
     ctx.beginPath();
@@ -457,9 +474,9 @@ export function createRenderer(canvas) {
     ctx.moveTo(640, 0);
     ctx.lineTo(640, 120);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255, 217, 119, 0.16)';
+    ctx.fillStyle = 'rgba(255, 217, 119, 0.30)';
     ctx.beginPath();
-    ctx.arc(640, 170, 130, 0, Math.PI * 2);
+    ctx.arc(640, 170, 170, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = PALETTE.brass;
     ctx.beginPath();
@@ -631,6 +648,13 @@ export function createRenderer(canvas) {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+      // The lit lamp floods the room: a warm wash over the whole frame,
+      // so the win screen reads bright instead of nearly black.
+      const glow = ctx.createRadialGradient(cx, cy, 60, cx, cy, 720);
+      glow.addColorStop(0, 'rgba(255, 217, 119, 0.30)');
+      glow.addColorStop(1, 'rgba(255, 217, 119, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
     }
     // Crank wheel
     const wx = 920;
@@ -765,7 +789,7 @@ export function createRenderer(canvas) {
     ctx.moveTo(1010, 25);
     ctx.lineTo(1100, 25);
     ctx.stroke();
-    const prog = 1 - state.timeLeft / 480;
+    const prog = 1 - state.timeLeft / state.timerTotal;
     const sx = 1010 + prog * 90;
     ctx.fillStyle = '#e8e2d4';
     ctx.beginPath();
@@ -874,9 +898,9 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawPanel(title, lines, hint) {
+  function drawPanel(title, lines, hint, dim = 0.55) {
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.55)';
+    ctx.fillStyle = `rgba(10, 14, 22, ${dim})`;
     ctx.fillRect(0, 0, W, H);
     const w = 640;
     const h = 150 + lines.length * 30;
@@ -902,6 +926,34 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /** One title card: a parchment panel with a title, two description
+   * lines and an optional record line. */
+  function drawModeCard(rect, title, line1, line2, record, accent) {
+    ctx.save();
+    ctx.fillStyle = PALETTE.parchment;
+    rr(ctx, rect.x, rect.y, rect.w, rect.h, 10);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    rr(ctx, rect.x, rect.y, rect.w, rect.h, 10);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.ink;
+    ctx.font = `bold 22px ${FONT_SERIF}`;
+    ctx.fillText(title, rect.x + rect.w / 2, rect.y + 34);
+    ctx.font = `15px ${FONT_SANS}`;
+    ctx.fillStyle = '#4a3a20';
+    ctx.fillText(line1, rect.x + rect.w / 2, rect.y + 62);
+    ctx.fillText(line2, rect.x + rect.w / 2, rect.y + 84);
+    if (record) {
+      ctx.fillStyle = '#8a6a1a';
+      ctx.font = `bold 14px ${FONT_SANS}`;
+      ctx.fillText(record, rect.x + rect.w / 2, rect.y + 106);
+    }
+    ctx.textAlign = 'left';
+    ctx.restore();
+  }
+
   function drawTitle(state, view) {
     drawCliff(state);
     drawWren(state.player.x, state.player.y, 1, false, state.time);
@@ -917,15 +969,27 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#e8dcc0';
     ctx.fillText('A point-and-click adventure in three scenes', W / 2, 356);
     ctx.fillText('Light the lamp before the Merryweather reaches the rocks.', W / 2, 388);
-    ctx.font = `17px ${FONT_SANS}`;
+    // Two ways to play, side by side: the full chain, or the fierce rush.
+    drawModeCard(
+      STORY_CARD,
+      'THE LONG NIGHT  [1]',
+      'The full chain: oil, lens, crank.',
+      'Eight minutes on the clock.',
+      view.best ? `Fastest light: ${fmtTime(view.best)}` : null,
+      '#8a7a5a',
+    );
+    drawModeCard(
+      RUSH_CARD,
+      'STORM RUSH  [2]',
+      'The lamp is ready — the handle is gone.',
+      'Ninety seconds. Captain Beak has it.',
+      view.rushBest ? `Fastest rush: ${fmtTime(view.rushBest)}` : null,
+      PALETTE.danger,
+    );
+    ctx.font = `16px ${FONT_SANS}`;
     ctx.fillStyle = PALETTE.text;
     const blink = Math.sin(state.time * 3) > -0.2;
-    if (blink) ctx.fillText('Click or press Enter to begin', W / 2, 450);
-    if (view.best) {
-      ctx.font = `15px ${FONT_SANS}`;
-      ctx.fillStyle = PALETTE.lampGlow;
-      ctx.fillText(`Fastest light: ${fmtTime(view.best)}`, W / 2, 486);
-    }
+    if (blink) ctx.fillText('Click a card — or press 1 for the Long Night, 2 for Storm Rush', W / 2, 580);
     ctx.textAlign = 'left';
     ctx.restore();
   }
@@ -940,6 +1004,7 @@ export function createRenderer(canvas) {
       if (state.scene === SCENE_CLIFF) drawCliff(state);
       else if (state.scene === SCENE_WORKSHOP) drawWorkshop(state);
       else drawLampRoom(state);
+      drawVignette();
       // Wren
       const p = state.player;
       drawWren(p.x, p.y, p.facing, p.walking, t);
@@ -956,11 +1021,14 @@ export function createRenderer(canvas) {
       if (view.screen === SCREEN_PAUSED) {
         drawPanel('Paused', ['The storm waits. The ship waits.'], 'Press P or click to continue');
       } else if (view.screen === SCREEN_WIN) {
+        const best = state.rush ? view.rushBest : view.best;
         const lines = [
-          'The beam sweeps the sea — the Merryweather turns away.',
-          `Lit in ${fmtTime(state.winSeconds)}${view.best ? ` · fastest ${fmtTime(view.best)}` : ''}`,
+          state.rush
+            ? 'Ninety seconds of storm — and the beam still caught her.'
+            : 'The beam sweeps the sea — the Merryweather turns away.',
+          `Lit in ${fmtTime(state.winSeconds)}${best ? ` · fastest ${fmtTime(best)}` : ''}`,
         ];
-        drawPanel('The Lamp Is Lit!', lines, 'Press R or click to play again');
+        drawPanel(state.rush ? 'Storm Weathered!' : 'The Lamp Is Lit!', lines, 'Press R or click to play again', 0.30);
       } else if (view.screen === SCREEN_LOSE) {
         drawPanel('Too Late', ['The Merryweather strikes the rocks.', 'The lamp never lit.'], 'Press R or click to try again');
       }

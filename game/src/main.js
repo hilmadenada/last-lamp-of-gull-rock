@@ -1,7 +1,7 @@
 // Boot, fixed-step loop, screen state, typewriter dialogue, sounds, the
 // best-time record, and the ?shot= staging hook for screenshots.
 
-import { BEST_KEY, FIELD, STEP, TYPE_SPEED } from './config.js';
+import { BEST_KEY, RUSH_BEST_KEY, FIELD, STEP, TYPE_SPEED } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld } from './world.js';
 import {
@@ -11,6 +11,7 @@ import {
 import {
   createRenderer,
   SCREEN_TITLE, SCREEN_PLAY, SCREEN_PAUSED, SCREEN_WIN, SCREEN_LOSE,
+  STORY_CARD, RUSH_CARD,
 } from './render.js';
 import { createInput } from './input.js';
 import { SHOTS, stageShot } from './shots.js';
@@ -31,23 +32,31 @@ let dialogueShown = 0;
 let lastDialogue = null;
 let muted = false;
 let best = null;
+let rushBest = null;
 try {
   const raw = window.localStorage.getItem(BEST_KEY);
   best = raw === null ? null : Number(raw);
   if (Number.isNaN(best)) best = null;
+  const rawRush = window.localStorage.getItem(RUSH_BEST_KEY);
+  rushBest = rawRush === null ? null : Number(rawRush);
+  if (Number.isNaN(rushBest)) rushBest = null;
 } catch (err) {
   best = null;
+  rushBest = null;
 }
 let prevSound = null;
 let prevWon = false;
 let prevLost = false;
 let stepTimer = 0;
 
-function saveBest(seconds) {
-  if (best === null || seconds < best) {
-    best = seconds;
+function saveBest(seconds, rush) {
+  const key = rush ? RUSH_BEST_KEY : BEST_KEY;
+  const current = rush ? rushBest : best;
+  if (current === null || seconds < current) {
+    if (rush) rushBest = seconds;
+    else best = seconds;
     try {
-      window.localStorage.setItem(BEST_KEY, String(seconds));
+      window.localStorage.setItem(key, String(seconds));
     } catch (err) {
       // Private mode: the record simply does not persist.
     }
@@ -92,15 +101,25 @@ const api = {
     hover = h;
     mouse = { x, y };
   },
-  onStart() {
+  onStart(mode = 'story') {
     ensureAudio();
-    world.start();
+    if (mode === 'rush') world.startRush();
+    else world.start();
     screen = SCREEN_PLAY;
+  },
+  /** Which title card (if any) a click at logical (x, y) lands on. */
+  titleCardAt(x, y) {
+    for (const [rect, mode] of [[STORY_CARD, 'story'], [RUSH_CARD, 'rush']]) {
+      if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) return mode;
+    }
+    return null;
   },
   onRestart() {
     ensureAudio();
+    const mode = world.state.mode;
     freshWorld();
-    world.start();
+    if (mode === 'rush') world.startRush();
+    else world.start();
     screen = SCREEN_PLAY;
   },
   onPauseToggle() {
@@ -222,7 +241,7 @@ function frame(now) {
       if (play) play();
     }
     if (world.state.won && !prevWon) {
-      saveBest(world.state.winSeconds);
+      saveBest(world.state.winSeconds, world.state.rush);
       screen = SCREEN_WIN;
     }
     if (world.state.lost && !prevLost) {
@@ -239,6 +258,7 @@ function frame(now) {
     selected: world.state.selected,
     hotspots: world.visibleHotspots(),
     best,
+    rushBest,
     muted,
   };
   renderer.draw(world.state, view);
@@ -252,7 +272,7 @@ function frame(now) {
 if (shotMode) {
   screen = stageShot(world, shotId);
   if (screen === SCREEN_WIN) {
-    saveBest(world.state.winSeconds);
+    saveBest(world.state.winSeconds, world.state.rush);
   }
   renderer.draw(world.state, {
     screen,
@@ -262,6 +282,7 @@ if (shotMode) {
     selected: null,
     hotspots: world.visibleHotspots(),
     best,
+    rushBest,
     muted,
   });
   // Let one animation frame paint before signalling readiness.
