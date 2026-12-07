@@ -4,8 +4,8 @@
 import { ITEM_CAN } from './world.js';
 
 export const SHOTS = [
-  { id: 'title', caption: 'Title screen over the stormy cliff' },
-  { id: 'cliff', caption: 'Talking with Captain Beak, oil can in hand' },
+  { id: 'cover', caption: 'The cliff at half-time: ship close, Wren with the can, Captain Beak talking' },
+  { id: 'title', caption: 'Title screen: two ways to play' },
   { id: 'workshop', caption: 'The workshop: drum, drawer, and the keeper\'s journal' },
   { id: 'win', caption: 'The lamp is lit — the Merryweather turns away' },
 ];
@@ -32,9 +32,15 @@ function drive(world, id) {
 export function stageShot(world, id) {
   if (id === 'title') return 'title';
   world.start();
-  if (id === 'cliff') {
+  if (id === 'cover') {
+    // The cover frame: the cliff at half-time — the ship close to the
+    // rocks, Wren by the gull with the can and the key, dialogue open,
+    // HUD and inventory on screen. Real rules, real state: the clock
+    // runs 240 seconds, then the gull, the can and the mat are played.
+    for (let i = 0; i < 240 * 60; i += 1) world.step(1 / 60);
     drive(world, 'gull');
     drive(world, 'can');
+    drive(world, 'mat');
     drive(world, 'gull');
     return 'play';
   }

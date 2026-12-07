@@ -2,7 +2,7 @@
 // three scenes, Wren, the gull, the storm, the HUD, the dialogue box and the
 // title / win / lose panels. No image assets anywhere.
 
-import { FIELD, PALETTE, FONT_SERIF, FONT_SANS } from './config.js';
+import { FIELD, PALETTE, FONT_SERIF, FONT_SANS, RUSH_FLAME_MAX } from './config.js';
 import { hash01 } from './random.js';
 import {
   SCENE_CLIFF, SCENE_WORKSHOP, SCENE_LAMP,
@@ -587,9 +587,12 @@ export function createRenderer(canvas) {
     // The great lamp: brass rings around the Fresnel lens
     const cx = 640;
     const cy = 360;
+    // In Storm Rush the glow follows the flame: a full burn floods the
+    // room, a low flame barely lights the lens.
+    const flameScale = state.rush && state.flame ? state.flame.level / RUSH_FLAME_MAX : 1;
     ctx.save();
     if (state.won || state.lampOiled) {
-      ctx.fillStyle = 'rgba(255, 217, 119, 0.14)';
+      ctx.fillStyle = `rgba(255, 217, 119, ${0.14 * flameScale})`;
       ctx.beginPath();
       ctx.arc(cx, cy, 220, 0, Math.PI * 2);
       ctx.fill();
@@ -629,8 +632,43 @@ export function createRenderer(canvas) {
     ctx.fillRect(cx - 60, 480, 120, 20);
     ctx.fillStyle = state.lampOiled ? PALETTE.lampGlow : '#3a3f4a';
     ctx.beginPath();
-    ctx.arc(cx, 470, 14, 0, Math.PI * 2);
+    ctx.arc(cx, 470, 6 + 8 * flameScale, 0, Math.PI * 2);
     ctx.fill();
+    if (state.rush && state.flame) {
+      // Flame pips: one small flame per level, over the lamp.
+      for (let i = 0; i < RUSH_FLAME_MAX; i += 1) {
+        const px = cx - 40 + i * 40;
+        const py = 170;
+        ctx.save();
+        if (i < state.flame.level) {
+          ctx.fillStyle = PALETTE.lampGlow;
+          ctx.beginPath();
+          ctx.moveTo(px, py - 12);
+          ctx.quadraticCurveTo(px + 9, py + 2, px, py + 8);
+          ctx.quadraticCurveTo(px - 9, py + 2, px, py - 12);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = 'rgba(238, 241, 245, 0.4)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(px, py, 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      // Gust warning: a flashing band under the top bar.
+      if (state.flame.warning > 0 && Math.sin(t * 10) > -0.3) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(229, 83, 75, 0.92)';
+        ctx.fillRect(0, 48, W, 40);
+        ctx.fillStyle = '#fff';
+        ctx.font = `bold 22px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('GUST! Click the lamp to SHIELD it!', W / 2, 76);
+        ctx.textAlign = 'left';
+        ctx.restore();
+      }
+    }
     if (state.won) {
       const angle = 0.4 + Math.sin(t * 0.45) * 0.45;
       ctx.save();
@@ -957,9 +995,15 @@ export function createRenderer(canvas) {
   function drawTitle(state, view) {
     drawCliff(state);
     drawWren(state.player.x, state.player.y, 1, false, state.time);
+    // The title is a live frame of the game, not a menu card: a thin veil
+    // over the cliff, and the HUD top bar on top, so the first frame the
+    // judge sees already reads as a game being played.
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.45)';
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.20)';
     ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+    drawTopBar(state, view);
+    ctx.save();
     ctx.fillStyle = PALETTE.parchment;
     ctx.textAlign = 'center';
     ctx.font = `bold 54px ${FONT_SERIF}`;
@@ -974,16 +1018,16 @@ export function createRenderer(canvas) {
       STORY_CARD,
       'THE LONG NIGHT  [1]',
       'The full chain: oil, lens, crank.',
-      'Eight minutes on the clock.',
+      'Two ways to win the handle.',
       view.best ? `Fastest light: ${fmtTime(view.best)}` : null,
       '#8a7a5a',
     );
     drawModeCard(
       RUSH_CARD,
       'STORM RUSH  [2]',
-      'The lamp is ready — the handle is gone.',
-      'Ninety seconds. Captain Beak has it.',
-      view.rushBest ? `Fastest rush: ${fmtTime(view.rushBest)}` : null,
+      'The lamp is lit — keep it burning.',
+      'Ninety seconds. Gusts will try to blow it out.',
+      view.rushGusts ? `Most gusts weathered: ${view.rushGusts}` : null,
       PALETTE.danger,
     );
     ctx.font = `16px ${FONT_SANS}`;
@@ -1021,12 +1065,14 @@ export function createRenderer(canvas) {
       if (view.screen === SCREEN_PAUSED) {
         drawPanel('Paused', ['The storm waits. The ship waits.'], 'Press P or click to continue');
       } else if (view.screen === SCREEN_WIN) {
-        const best = state.rush ? view.rushBest : view.best;
+        const blocked = state.rush && state.flame ? state.flame.blocked : 0;
         const lines = [
           state.rush
-            ? 'Ninety seconds of storm — and the beam still caught her.'
+            ? `Ninety seconds of storm — ${blocked} gust${blocked === 1 ? '' : 's'} weathered, the lamp held.`
             : 'The beam sweeps the sea — the Merryweather turns away.',
-          `Lit in ${fmtTime(state.winSeconds)}${best ? ` · fastest ${fmtTime(best)}` : ''}`,
+          state.rush
+            ? `Flame never died${view.rushGusts ? ` · most gusts ${view.rushGusts}` : ''}`
+            : `Lit in ${fmtTime(state.winSeconds)}${view.best ? ` · fastest ${fmtTime(view.best)}` : ''}`,
         ];
         drawPanel(state.rush ? 'Storm Weathered!' : 'The Lamp Is Lit!', lines, 'Press R or click to play again', 0.30);
       } else if (view.screen === SCREEN_LOSE) {

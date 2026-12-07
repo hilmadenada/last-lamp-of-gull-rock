@@ -2,7 +2,11 @@
 // the timer. The renderer only paints this state; input only calls
 // interact() (after walking Wren there) and select().
 
-import { FIELD, TIMER_SECONDS, RUSH_TIMER_SECONDS, WALK_SPEED } from './config.js';
+import { FIELD, TIMER_SECONDS, RUSH_TIMER_SECONDS, RUSH_FLAME_MAX, RUSH_OIL_PER_CAN, WALK_SPEED } from './config.js';
+import {
+  createFlame, stepFlame, shieldFlame, stokeFlame, refillOil,
+  gustWarning, flameOut,
+} from './flame.js';
 
 export const SCENE_CLIFF = 'cliff';
 export const SCENE_WORKSHOP = 'workshop';
@@ -12,12 +16,14 @@ export const ITEM_CAN = 'can';
 export const ITEM_KEY = 'key';
 export const ITEM_CLOTH = 'cloth';
 export const ITEM_HANDLE = 'handle';
+export const ITEM_GLASS = 'glass';
 
 export const ITEMS = {
   [ITEM_CAN]: { name: 'Oil can', emptyName: 'Oil can (empty)', fullName: 'Oil can (full)' },
   [ITEM_KEY]: { name: 'Brass key' },
   [ITEM_CLOTH]: { name: 'Lens cloth' },
   [ITEM_HANDLE]: { name: 'Crank handle' },
+  [ITEM_GLASS]: { name: 'Storm glass' },
 };
 
 /** Which items each hotspot accepts; any other selected item gets a wrong-use line. */
@@ -28,6 +34,7 @@ const ACCEPTS = {
   lamp: [ITEM_CAN],
   lens: [ITEM_CLOTH],
   crank: [ITEM_HANDLE],
+  gull: [ITEM_GLASS],
 };
 
 const GULL_LINES = [
@@ -71,17 +78,19 @@ const JOURNAL_LINES = [
   'the crank before the lens — the lamp will only smoke.”',
 ];
 
-/** What Captain Beak says in Storm Rush, when the handle is all that is missing. */
+/** What Captain Beak says in Storm Rush — the lamp is lit, and the storm
+ * wants it out. He has no handle to give any more; he has advice. */
 const RUSH_GULL_LINES = [
   [
-    'Caw! The storm blew the crank handle clean off the wheel — and a',
-    'gull never wastes a shiny thing. Take it, quick: ninety seconds',
-    'till the Merryweather meets the rocks.',
+    'Caw! The lamp is lit, keeper — and the storm wants it out. The',
+    'gusts will rattle the glass. Stay by the lamp and shield it.',
   ],
-  [
-    'What are you waiting for? The lamp is oiled, the lens is clear —',
-    'fit the handle and turn the crank!',
-  ],
+];
+
+/** The branch: trade Captain Beak storm glass for the crank handle. */
+const TRADE_LINES = [
+  'You hold out the storm glass. The gull\'s eyes go wide — shiny!',
+  'He drops the crank handle at your feet and snatches the glass away.',
 ];
 
 /** What stage of the gull's advice Wren is at, 0..7. */
@@ -100,14 +109,15 @@ function gullStage(s) {
 export function goalLine(s) {
   if (s.won) {
     return s.rush
-      ? 'The lamp is lit with seconds to spare — the Merryweather turns away!'
+      ? 'The lamp held through the storm — the Merryweather turns away!'
       : 'The lamp is lit — the Merryweather turns away!';
   }
   if (s.rush) {
-    if (!s.hasHandle) return 'Captain Beak has the crank handle — talk to him.';
-    if (s.scene !== SCENE_LAMP) return 'Climb to the lamp room.';
-    if (!s.handleFitted) return 'Fit the crank handle.';
-    return 'Turn the crank to light the lamp!';
+    if (!s.flame) return 'Keep the flame alive.';
+    if (gustWarning(s.flame)) return 'A gust is coming — SHIELD the lamp!';
+    if (s.flame.oil <= 0) return 'Refill the can at the oil drum below.';
+    if (s.flame.level < RUSH_FLAME_MAX) return 'Stoke the lamp with the oil can.';
+    return 'Keep the flame alive — the Merryweather is counting on it.';
   }
   if (!s.talkedGull) return 'Talk to Captain Beak, the gull.';
   if (!s.hasCan) return 'Take the oil can by the door.';
@@ -116,8 +126,8 @@ export function goalLine(s) {
   if (!s.journalRead) return 'Read the keeper’s journal on the desk.';
   if (!s.hasCloth) return 'Take the lens cloth from the workbench.';
   if (!s.canFilled) return 'Fill the oil can at the oil drum.';
-  if (!s.drawerOpen) return 'Oil the stuck drawer, then take the crank handle.';
-  if (!s.hasHandle) return 'Take the crank handle from the drawer.';
+  if (s.drawerOpen && !s.hasHandle) return 'Take the crank handle from the drawer.';
+  if (!s.hasHandle) return 'Oil the stuck drawer — or trade Captain Beak storm glass from the tide pool.';
   if (s.scene !== SCENE_LAMP) return 'Climb to the lamp room.';
   if (!s.lampOiled) return 'Oil the lamp with the filled can.';
   if (!s.lensCleaned) return 'Clean the lens with the cloth.';
@@ -142,6 +152,7 @@ function freshState() {
     hasCan: false,
     canFilled: false,
     hasKey: false,
+    hasGlass: false,
     doorUnlocked: false,
     journalRead: false,
     hasCloth: false,
@@ -155,6 +166,7 @@ function freshState() {
     won: false,
     lost: false,
     winSeconds: 0,
+    flame: null,
     pendingUse: null,
   };
 }
@@ -185,17 +197,25 @@ function wrongUse(item) {
 function buildHotspots(world) {
   const s = world.state;
   const cliff = [
-    spot('gull', 300, 470, 120, 130, 'Captain Beak, the gull', 'Talk', () => true, () => {
+    spot('gull', 300, 470, 120, 130, 'Captain Beak, the gull', 'Talk', () => true, (item) => {
       s.talkedGull = true;
       if (s.rush) {
-        // Storm Rush: the gull is sitting on the missing crank handle.
+        say(world, RUSH_GULL_LINES[0]);
+        sound(world, 'gull');
+        return true;
+      }
+      if (item === ITEM_GLASS || s.hasGlass) {
+        // The branch: trade the storm glass for the crank handle.
         if (!s.hasHandle) {
           s.hasHandle = true;
+          s.hasGlass = false;
+          s.inventory = s.inventory.filter((i) => i !== ITEM_GLASS);
           take(world, ITEM_HANDLE);
-          say(world, RUSH_GULL_LINES[0]);
-        } else {
-          say(world, RUSH_GULL_LINES[1]);
+          say(world, TRADE_LINES);
+          sound(world, 'gull');
+          return true;
         }
+        say(world, ['The gull eyes your pockets for more shiny things.']);
         sound(world, 'gull');
         return true;
       }
@@ -239,6 +259,18 @@ function buildHotspots(world) {
       return true;
     }),
     spot('tidepool', 80, 620, 180, 60, 'Tide pool', 'Look', () => true, () => {
+      if (s.rush) {
+        say(world, ['The tide pool glints with shells and storm glass. Pretty — and useless right now.']);
+        return true;
+      }
+      if (!s.hasGlass && !s.hasHandle) {
+        // The branch: storm glass is what Captain Beak will trade for.
+        s.hasGlass = true;
+        take(world, ITEM_GLASS);
+        say(world, ['Among the shells: a shard of storm glass, bright as a caught star. Captain Beak loves shiny things.']);
+        sound(world, 'chime');
+        return true;
+      }
       say(world, ['The tide pool glints with shells and storm glass. Pretty — and useless right now.']);
       return true;
     }),
@@ -270,6 +302,17 @@ function buildHotspots(world) {
       return true;
     }),
     spot('drum', 900, 460, 120, 140, 'Oil drum', 'Use', () => true, () => {
+      if (s.rush) {
+        // Storm Rush: the drum refills the can the flame drinks from.
+        if (s.flame.oil >= RUSH_OIL_PER_CAN) {
+          say(world, ['The can is already full of oil.']);
+          return true;
+        }
+        refillOil(s.flame);
+        say(world, ['You fill the oil can at the drum. Heavy again — back to the lamp!']);
+        sound(world, 'chime');
+        return true;
+      }
       if (!s.hasCan) {
         say(world, ['The drum is heavy with lamp oil. You need something to carry it in.']);
         return true;
@@ -284,6 +327,10 @@ function buildHotspots(world) {
       return true;
     }),
     spot('drawer', 620, 500, 110, 80, 'Stuck drawer', 'Open', () => true, (item) => {
+      if (s.rush) {
+        say(world, ['The drawer is shut tight — nothing in there will help the flame.']);
+        return true;
+      }
       if (s.drawerOpen) {
         if (!s.hasHandle) {
           s.hasHandle = true;
@@ -330,6 +377,29 @@ function buildHotspots(world) {
   ];
   const lamp = [
     spot('lamp', 580, 400, 120, 120, 'The great lamp', 'Use', () => true, (item) => {
+      if (s.rush) {
+        // Storm Rush: the lamp is the flame to keep alive — shield it
+        // while a gust rattles the glass, stoke it when it burns low.
+        if (gustWarning(s.flame)) {
+          if (shieldFlame(s.flame)) {
+            say(world, ['You throw yourself over the lamp — the gust breaks around you!']);
+            sound(world, 'ratchet');
+            return true;
+          }
+        }
+        if (s.flame.level < RUSH_FLAME_MAX) {
+          if (s.flame.oil > 0) {
+            stokeFlame(s.flame);
+            say(world, ['You feed the flame oil. It leaps back up, bright and hungry.']);
+            sound(world, 'chime');
+            return true;
+          }
+          say(world, ['The can is empty — refill it at the oil drum below.']);
+          return true;
+        }
+        say(world, ['The flame burns bright and steady.']);
+        return true;
+      }
       if (!s.lampOiled) {
         if (item === ITEM_CAN) {
           if (!s.canFilled) {
@@ -375,6 +445,10 @@ function buildHotspots(world) {
       return true;
     }),
     spot('crank', 850, 420, 140, 140, 'Crank wheel', 'Turn', () => true, (item) => {
+      if (s.rush) {
+        say(world, ['The crank has done its work — the flame is what matters now.']);
+        return true;
+      }
       if (!s.handleFitted) {
         if (item === ITEM_HANDLE || s.hasHandle) {
           if (!s.lensCleaned) {
@@ -428,10 +502,13 @@ export function createWorld(rng) {
       this.state.playing = true;
     },
     /**
-     * Begin Storm Rush: the same lamp, a fiercer storm. Everything is
-     * already done except the crank handle, which Captain Beak is
-     * sitting on — ninety seconds on the clock, and the ship is already
-     * close. The story chain is untouched; only the start state differs.
+     * Begin Storm Rush v3 ("Keep the Light"): a different loop, not the
+     * story chain shortened. The lamp is already lit; Wren starts beside
+     * it, can in hand. Gusts try to blow the flame out — shield the lamp
+     * while a gust rattles the glass, stoke it with oil when it burns
+     * low, refill the can at the drum. Survive ninety seconds with the
+     * flame alive. The workshop door stands open, so the refill trip is
+     * always possible.
      */
     startRush() {
       const s = this.state;
@@ -439,17 +516,15 @@ export function createWorld(rng) {
       s.rush = true;
       s.timerTotal = RUSH_TIMER_SECONDS;
       s.timeLeft = RUSH_TIMER_SECONDS;
-      s.hasCan = true;
-      s.canFilled = true;
-      s.hasKey = true;
-      s.doorUnlocked = true;
-      s.journalRead = true;
-      s.hasCloth = true;
-      s.drawerOiled = true;
-      s.drawerOpen = true;
+      s.scene = SCENE_LAMP;
+      s.player.x = 300;
+      s.player.targetX = 300;
       s.lampOiled = true;
       s.lensCleaned = true;
-      s.inventory = [ITEM_CAN, ITEM_CLOTH];
+      s.doorUnlocked = true;
+      s.flame = createFlame(this.rng);
+      s.hasCan = true;
+      s.inventory = [ITEM_CAN];
       s.playing = true;
     },
     /** Dismiss the open dialogue box. */
@@ -467,6 +542,15 @@ export function createWorld(rng) {
             // hotspot sails with it (same x as the renderer draws it).
             const progress = 1 - s.timeLeft / s.timerTotal;
             return { ...h, x: Math.round(1250 - progress * 690) - 100 };
+          }
+          if (h.id === 'lamp' && s.rush && s.flame) {
+            // The lamp's verb is the loop: Shield while a gust rattles
+            // the glass, Stoke otherwise.
+            return { ...h, verb: gustWarning(s.flame) ? 'Shield' : 'Stoke' };
+          }
+          if (h.id === 'tidepool' && !s.rush && !s.hasGlass && !s.hasHandle) {
+            // The branch: the tide pool hides storm glass to trade.
+            return { ...h, verb: 'Take' };
           }
           return h;
         });
@@ -521,13 +605,39 @@ export function createWorld(rng) {
       const s = this.state;
       s.time += dt;
       if (s.playing && !s.won && !s.lost) {
-        s.timeLeft -= dt;
-        // A 1 ms epsilon: repeated 1/60 subtractions never land exactly on 0.
-        if (s.timeLeft <= 0.001) {
-          s.timeLeft = 0;
-          s.lost = true;
-          say(this, ['The Merryweather strikes the rocks. The lamp never lit.']);
-          this.lastSound = 'lose';
+        if (s.rush && s.flame) {
+          // Storm Rush: the gusts are the clock's teeth.
+          const event = stepFlame(s.flame, this.rng, dt);
+          if (event === 'gust') {
+            say(this, ['A gust rattles the storm window — shield the lamp, quick!']);
+            sound(this, 'hum');
+          } else if (event === 'hit') {
+            say(this, ['The gust tears at the flame — it burns lower!']);
+            sound(this, 'creak');
+          }
+          if (flameOut(s.flame)) {
+            s.lost = true;
+            say(this, ['The lamp gutters out. The Merryweather strikes the rocks.']);
+            this.lastSound = 'lose';
+          }
+        }
+        if (!s.lost) {
+          s.timeLeft -= dt;
+          // A 1 ms epsilon: repeated 1/60 subtractions never land exactly on 0.
+          if (s.timeLeft <= 0.001) {
+            s.timeLeft = 0;
+            if (s.rush) {
+              // Survived the ninety seconds with the flame alive: won.
+              s.won = true;
+              s.winSeconds = s.timerTotal;
+              say(this, ['Ninety seconds — and the lamp never went out! Light sweeps the sea.']);
+              this.lastSound = 'win';
+            } else {
+              s.lost = true;
+              say(this, ['The Merryweather strikes the rocks. The lamp never lit.']);
+              this.lastSound = 'lose';
+            }
+          }
         }
       }
       const p = s.player;

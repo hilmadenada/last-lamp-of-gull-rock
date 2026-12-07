@@ -1,7 +1,7 @@
 // Boot, fixed-step loop, screen state, typewriter dialogue, sounds, the
 // best-time record, and the ?shot= staging hook for screenshots.
 
-import { BEST_KEY, RUSH_BEST_KEY, FIELD, STEP, TYPE_SPEED } from './config.js';
+import { BEST_KEY, RUSH_GUSTS_KEY, FIELD, STEP, TYPE_SPEED } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld } from './world.js';
 import {
@@ -32,31 +32,40 @@ let dialogueShown = 0;
 let lastDialogue = null;
 let muted = false;
 let best = null;
-let rushBest = null;
+let rushGusts = null;
 try {
   const raw = window.localStorage.getItem(BEST_KEY);
   best = raw === null ? null : Number(raw);
   if (Number.isNaN(best)) best = null;
-  const rawRush = window.localStorage.getItem(RUSH_BEST_KEY);
-  rushBest = rawRush === null ? null : Number(rawRush);
-  if (Number.isNaN(rushBest)) rushBest = null;
+  const rawRush = window.localStorage.getItem(RUSH_GUSTS_KEY);
+  rushGusts = rawRush === null ? null : Number(rawRush);
+  if (Number.isNaN(rushGusts)) rushGusts = null;
 } catch (err) {
   best = null;
-  rushBest = null;
+  rushGusts = null;
 }
 let prevSound = null;
 let prevWon = false;
 let prevLost = false;
 let stepTimer = 0;
 
-function saveBest(seconds, rush) {
-  const key = rush ? RUSH_BEST_KEY : BEST_KEY;
-  const current = rush ? rushBest : best;
-  if (current === null || seconds < current) {
-    if (rush) rushBest = seconds;
-    else best = seconds;
+function saveBest(seconds) {
+  if (best === null || seconds < best) {
+    best = seconds;
     try {
-      window.localStorage.setItem(key, String(seconds));
+      window.localStorage.setItem(BEST_KEY, String(seconds));
+    } catch (err) {
+      // Private mode: the record simply does not persist.
+    }
+  }
+}
+
+/** Storm Rush keeps the most gusts weathered in one run. */
+function saveRushGusts(n) {
+  if (rushGusts === null || n > rushGusts) {
+    rushGusts = n;
+    try {
+      window.localStorage.setItem(RUSH_GUSTS_KEY, String(n));
     } catch (err) {
       // Private mode: the record simply does not persist.
     }
@@ -241,7 +250,8 @@ function frame(now) {
       if (play) play();
     }
     if (world.state.won && !prevWon) {
-      saveBest(world.state.winSeconds, world.state.rush);
+      if (world.state.rush) saveRushGusts(world.state.flame ? world.state.flame.blocked : 0);
+      else saveBest(world.state.winSeconds);
       screen = SCREEN_WIN;
     }
     if (world.state.lost && !prevLost) {
@@ -258,7 +268,7 @@ function frame(now) {
     selected: world.state.selected,
     hotspots: world.visibleHotspots(),
     best,
-    rushBest,
+    rushGusts,
     muted,
   };
   renderer.draw(world.state, view);
@@ -272,7 +282,7 @@ function frame(now) {
 if (shotMode) {
   screen = stageShot(world, shotId);
   if (screen === SCREEN_WIN) {
-    saveBest(world.state.winSeconds, world.state.rush);
+    saveBest(world.state.winSeconds);
   }
   renderer.draw(world.state, {
     screen,
@@ -282,7 +292,7 @@ if (shotMode) {
     selected: null,
     hotspots: world.visibleHotspots(),
     best,
-    rushBest,
+    rushGusts,
     muted,
   });
   // Let one animation frame paint before signalling readiness.

@@ -13,17 +13,29 @@ export const TIMER_SECONDS = 480;
 /** Storm Rush: the same lamp, a fiercer storm, one missing handle. */
 export const RUSH_TIMER_SECONDS = 90;
 
+/** Storm Rush v3 ("Keep the Light"): the lamp is lit; keep it burning.
+ * The storm sends gusts to blow the flame out; Wren shields, stokes and
+ * refills to survive the ninety seconds. */
+export const RUSH_FLAME_MAX = 3;
+/** Stokes in one full oil can. */
+export const RUSH_OIL_PER_CAN = 2;
+/** Seconds between gusts: 10..18, from the seeded generator. */
+export const RUSH_GUST_MIN = 10;
+export const RUSH_GUST_MAX = 18;
+/** How long a gust rattles the glass before it hits. */
+export const RUSH_WARN_SECONDS = 4;
+
+/** Where the fastest win (in seconds) is kept between visits. */
+export const BEST_KEY = 'gull-rock.best-seconds';
+
+/** The most gusts weathered in one Storm Rush is kept as its record. */
+export const RUSH_GUSTS_KEY = 'gull-rock.rush-gusts-best';
+
 /** How fast Wren walks, in logical pixels per second. */
 export const WALK_SPEED = 260;
 
 /** Typewriter speed for dialogue, characters per second. */
 export const TYPE_SPEED = 45;
-
-/** Where the fastest win (in seconds) is kept between visits. */
-export const BEST_KEY = 'gull-rock.best-seconds';
-
-/** The fastest Storm Rush win has its own record. */
-export const RUSH_BEST_KEY = 'gull-rock.rush-best-seconds';
 
 export const PALETTE = {
   skyTop: '#1a2233',
